@@ -1,0 +1,55 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: voidscout
+      POSTGRES_USER: voidscout
+      POSTGRES_PASSWORD: ${VOIDSCOUT_POSTGRES_PASSWORD:-voidscout}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/10-schema.sql:ro
+    ports:
+      - 5432:5432
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -X -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\" -v ON_ERROR_STOP=1 -c 'SELECT 1 FROM packages LIMIT 0; SELECT 1 FROM upstreams LIMIT 0;'"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  web:
+    build: ./web
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGDATABASE: voidscout
+      PGUSER: voidscout
+      PGPASSWORD: ${VOIDSCOUT_POSTGRES_PASSWORD:-voidscout}
+    ports:
+      - "127.0.0.1:${VOIDSCOUT_WEB_PORT:-5000}:5000"
+
+  worker:
+    build: ./worker
+    profiles: ["worker"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGDATABASE: voidscout
+      PGUSER: voidscout
+      PGPASSWORD: ${VOIDSCOUT_POSTGRES_PASSWORD:-voidscout}
+      VOIDSCOUT_REPO: /void-packages
+      VOIDSCOUT_GITHUB_TOKEN: ${VOIDSCOUT_GITHUB_TOKEN:-}
+      VOIDSCOUT_CHECK_SLEEP: ${VOIDSCOUT_CHECK_SLEEP:-0.1}
+    volumes:
+      - type: bind
+        source: ${VOIDSCOUT_REPO:-./void-packages}
+        target: /void-packages
+        read_only: true
+        bind:
+          create_host_path: false
+
+volumes:
+  postgres-data:
